@@ -1,3 +1,6 @@
+import os
+from agrotwin.database import Database, DEFAULT_DB_PATH
+
 from dataclasses import asdict
 from datetime import datetime, date, time, timedelta
 from time import monotonic
@@ -14,6 +17,14 @@ st.set_page_config(
 
 # Initialize simulation state
 def reset_simulation():
+    st.session_state.database = Database(
+        os.getenv("AGROTWIN_DB_PATH", str(DEFAULT_DB_PATH))
+    )
+
+    st.session_state.run_id = (
+        st.session_state.database.create_run()
+    )
+
     st.session_state.simulator = Simulator()
     st.session_state.history = []
     st.session_state.running = False
@@ -22,17 +33,23 @@ def reset_simulation():
         date.today(), time(8, 0)
     )
 
-
 if "running" not in st.session_state:
     reset_simulation()
 
 
 def advance_simulation():
     reading = st.session_state.simulator.step()
+
+    st.session_state.database.save_reading(
+        st.session_state.run_id,
+        reading
+    )
+
     st.session_state.history.append(asdict(reading))
 
-    # Keep the latest 500 measurements
-    st.session_state.history = st.session_state.history[-500:]
+    st.session_state.history = (
+        st.session_state.history[-500:]
+    )
 
 
 sim = st.session_state.simulator
