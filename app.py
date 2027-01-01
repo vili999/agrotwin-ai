@@ -4,6 +4,8 @@ from agrotwin.database import Database, DEFAULT_DB_PATH
 from dataclasses import asdict
 from datetime import datetime, date, time, timedelta
 from time import monotonic
+from agrotwin.agent import AgricultureAgent
+from agrotwin.simulator import Reading
 
 import streamlit as st
 
@@ -32,6 +34,7 @@ def reset_simulation():
     st.session_state.start_date = datetime.combine(
         date.today(), time(8, 0)
     )
+    st.session_state.ai_recommendation = None
 
 if "running" not in st.session_state:
     reset_simulation()
@@ -93,6 +96,60 @@ if st.sidebar.button("Start pump"):
 if st.sidebar.button("Stop pump"):
     sim.stop_pump()
 
+def render_ai_assistant(sim, history):
+    st.subheader("🤖 AI Irrigation Assistant")
+    st.caption("Local AI model: Qwen3 4B")
+
+    if st.button("Analyze current conditions"):
+        st.session_state.ai_recommendation = None
+
+        latest = {
+            **history[-1],
+            "pump_running": sim.pump_running
+        }
+
+        reading = Reading(**latest)
+
+        try:
+            with st.spinner("AI is analyzing sensor data..."):
+                agent = AgricultureAgent()
+                result = agent.analyze(reading)
+
+                st.session_state.ai_recommendation = {
+                    **result,
+                    "minute": reading.minute
+                }
+
+        except (OSError, ValueError, KeyError, TypeError):
+            st.error(
+                "AI analysis failed. "
+                "Check whether Ollama is running."
+            )
+
+    result = st.session_state.get("ai_recommendation")
+
+    if result:
+        action = result["action"]
+
+        if action == "START":
+            st.success("Recommendation: START irrigation")
+
+        elif action == "STOP":
+            st.warning("Recommendation: STOP irrigation")
+
+        elif action == "CONTINUE":
+            st.info("Recommendation: CONTINUE irrigation")
+
+        else:
+            st.info("Recommendation: WAIT")
+
+        st.markdown(result["explanation"])
+
+        st.caption(
+            f"Analysis at simulation minute {result['minute']}. "
+            "No automatic device activation."
+        )
+
 # Live dashboard
 @st.fragment(
     run_every=speed if st.session_state.running else None
@@ -137,6 +194,8 @@ def dashboard():
         col4.metric("Air temperature", f"{latest['temperature_c']} °C")
         col5.metric("Air humidity", f"{latest['humidity_pct']}%")
         col6.metric("Rainfall", f"{latest['rainfall_mm']} mm")
+
+        render_ai_assistant(sim, history)
 
         st.subheader("Soil moisture")
         st.line_chart(history, x="minute", y="soil_moisture_pct")
