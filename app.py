@@ -6,6 +6,7 @@ from datetime import datetime, date, time, timedelta
 from time import monotonic
 from agrotwin.agent import AgricultureAgent
 from agrotwin.simulator import Reading
+from agrotwin.tool_agent import ToolAgent
 
 import streamlit as st
 
@@ -35,6 +36,7 @@ def reset_simulation():
         date.today(), time(8, 0)
     )
     st.session_state.ai_recommendation = None
+    st.session_state.agent_chat = []
 
 if "running" not in st.session_state:
     reset_simulation()
@@ -150,6 +152,63 @@ def render_ai_assistant(sim, history):
             "No automatic device activation."
         )
 
+def render_agent_chat(sim, history):
+    st.subheader("💬 AgroTwin AI Chat")
+    st.caption("Ask questions about your simulated field.")
+
+    if "agent_chat" not in st.session_state:
+        st.session_state.agent_chat = []
+
+    transcript = st.container()
+
+    with st.form("agent_chat_form", clear_on_submit=True):
+        question = st.text_input(
+            "Your question",
+            placeholder="Should I irrigate now?"
+        )
+        submitted = st.form_submit_button("Send")
+
+    if submitted and question.strip():
+        reading = Reading(**{
+            **history[-1],
+            "pump_running": sim.pump_running
+        })
+
+        try:
+            with st.spinner("Agent is analyzing your question..."):
+                result = ToolAgent().ask(question, reading)
+
+                st.session_state.agent_chat.append({
+                    "question": question,
+                    "answer": result["answer"],
+                    "tools": result["tools_used"],
+                    "minute": reading.minute
+                })
+
+                st.session_state.agent_chat = (
+                    st.session_state.agent_chat[-20:]
+                )
+
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            st.error(f"Agent request failed: {error}")
+
+    with transcript:
+        for item in st.session_state.agent_chat:
+
+            with st.chat_message("user"):
+                st.write(item["question"])
+
+            with st.chat_message("assistant"):
+                st.markdown(item["answer"])
+
+                st.caption(
+                    "Tools used: " + ", ".join(item["tools"])
+                )
+
+                st.caption(
+                    f"Simulation minute: {item['minute']}"
+                )
+
 # Live dashboard
 @st.fragment(
     run_every=speed if st.session_state.running else None
@@ -196,6 +255,7 @@ def dashboard():
         col6.metric("Rainfall", f"{latest['rainfall_mm']} mm")
 
         render_ai_assistant(sim, history)
+        render_agent_chat(sim, history)
 
         st.subheader("Soil moisture")
         st.line_chart(history, x="minute", y="soil_moisture_pct")
